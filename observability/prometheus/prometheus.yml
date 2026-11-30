@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: dhm-monitor
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["monitor:8000"]
+
+  - job_name: dhm-agents
+    static_configs:
+      - targets:
+          - agent-1:9101
+          - agent-2:9101
+          - agent-3:9101
+
+  - job_name: containers
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["prometheus:9090"]

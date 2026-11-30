@@ -1,0 +1,120 @@
+services:
+  monitor:
+    build: .
+    container_name: dhm-monitor
+    command: ["uvicorn", "monitor.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      TIMEOUT_SECONDS: "6"
+      SCAN_INTERVAL_SECONDS: "1"
+      KUMA_PUBLIC_URL: http://localhost:3001
+      KUMA_INTERNAL_BASE_URL: http://uptime-kuma:3001
+      KUMA_PUSH_URLS: >-
+        {"node-1":"${KUMA_PUSH_NODE_1_URL:-}","node-2":"${KUMA_PUSH_NODE_2_URL:-}","node-3":"${KUMA_PUSH_NODE_3_URL:-}"}
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  agent-1:
+    build: .
+    container_name: dhm-agent-1
+    command: ["python", "-m", "agent.main"]
+    environment: &agent-1-environment
+      MONITOR_URL: http://monitor:8000
+      HEARTBEAT_INTERVAL: "2"
+      REQUEST_TIMEOUT: "2"
+      METRICS_PORT: "9101"
+      NODE_ID: node-1
+    depends_on: &monitor-dependency
+      monitor:
+        condition: service_healthy
+    restart: unless-stopped
+
+  agent-2:
+    build: .
+    container_name: dhm-agent-2
+    command: ["python", "-m", "agent.main"]
+    environment:
+      <<: *agent-1-environment
+      NODE_ID: node-2
+    depends_on: *monitor-dependency
+    restart: unless-stopped
+
+  agent-3:
+    build: .
+    container_name: dhm-agent-3
+    command: ["python", "-m", "agent.main"]
+    environment:
+      <<: *agent-1-environment
+      NODE_ID: node-3
+    depends_on: *monitor-dependency
+    restart: unless-stopped
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:2
+    container_name: dhm-uptime-kuma
+    ports:
+      - "3001:3001"
+    volumes:
+      - uptime-kuma-data:/app/data
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: dhm-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      monitor:
+        condition: service_healthy
+    restart: unless-stopped
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    container_name: dhm-cadvisor
+    privileged: true
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=10s
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    container_name: dhm-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  uptime-kuma-data:
+  prometheus-data:
+  grafana-data:

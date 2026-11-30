@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DHM · Distributed Heartbeat Monitor</title>
+  <style>
+    :root { color-scheme: dark; --bg:#071018; --panel:#101c27; --line:#243545; --text:#edf6fb; --muted:#8fa5b5; --green:#40d990; --red:#ff647c; --blue:#56b7ff; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; font-family:Inter,ui-sans-serif,system-ui,sans-serif; color:var(--text); background:radial-gradient(circle at 15% -10%,#173b52 0,transparent 38%),var(--bg); }
+    main { width:min(1120px,calc(100% - 32px)); margin:auto; padding:48px 0 64px; }
+    header { display:flex; justify-content:space-between; align-items:flex-start; gap:24px; margin-bottom:32px; }
+    .eyebrow { color:var(--blue); text-transform:uppercase; letter-spacing:.16em; font-size:.72rem; font-weight:800; }
+    h1 { margin:.4rem 0 .5rem; font-size:clamp(2rem,5vw,3.4rem); letter-spacing:-.055em; line-height:1; }
+    header p { color:var(--muted); margin:0; }
+    .live { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:.86rem; white-space:nowrap; padding-top:8px; }
+    .pulse { width:9px; height:9px; border-radius:50%; background:var(--green); box-shadow:0 0 0 0 #40d99080; animation:pulse 2s infinite; }
+    @keyframes pulse { 70% { box-shadow:0 0 0 9px transparent; } }
+    .summary { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; margin-bottom:24px; }
+    .metric,.section { background:#101c27d9; border:1px solid var(--line); border-radius:16px; box-shadow:0 18px 50px #0003; }
+    .metric { padding:20px; }
+    .metric span { color:var(--muted); font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; }
+    .metric strong { display:block; margin-top:6px; font-size:2rem; }
+    .section { padding:24px; margin-top:16px; }
+    .section-title { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; }
+    h2 { margin:0; font-size:1.05rem; }
+    .updated { color:var(--muted); font-size:.78rem; }
+    .nodes { display:grid; grid-template-columns:repeat(auto-fit,minmax(225px,1fr)); gap:14px; }
+    .node { padding:18px; border:1px solid var(--line); border-radius:12px; background:#0b1620; }
+    .node-top { display:flex; justify-content:space-between; gap:10px; align-items:center; }
+    .node h3 { margin:0; font-size:1rem; font-family:ui-monospace,monospace; }
+    .badge { border-radius:999px; padding:5px 9px; font-size:.68rem; font-weight:800; letter-spacing:.06em; }
+    .online { color:var(--green); background:#40d99016; }
+    .suspect { color:var(--red); background:#ff647c16; }
+    .age { margin-top:24px; color:var(--muted); font-size:.78rem; }
+    .age strong { display:block; color:var(--text); font-size:1.45rem; margin-top:2px; }
+    table { width:100%; border-collapse:collapse; font-size:.88rem; }
+    th { color:var(--muted); font-size:.7rem; text-transform:uppercase; letter-spacing:.07em; text-align:left; }
+    th,td { padding:11px 8px; border-bottom:1px solid var(--line); }
+    tr:last-child td { border-bottom:0; }
+    .empty { color:var(--muted); text-align:center; padding:32px 8px; }
+    .error { display:none; margin-bottom:16px; padding:12px 16px; border-radius:10px; color:#ffd8de; background:#ff647c20; border:1px solid #ff647c55; }
+    footer { margin-top:20px; color:var(--muted); font-size:.75rem; text-align:center; }
+    @media (max-width:650px) { main{padding-top:28px} header{display:block}.live{margin-top:14px}.summary{grid-template-columns:1fr}.table-wrap{overflow-x:auto} }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div><div class="eyebrow">Observabilidade distribuída</div><h1>Heartbeat Monitor</h1><p>Detecção de suspeitas de falha em tempo real.</p></div>
+    <div class="live"><span class="pulse"></span> Atualização automática</div>
+  </header>
+  <div id="error" class="error">Não foi possível comunicar com o monitor.</div>
+  <section class="summary">
+    <div class="metric"><span>Nós conhecidos</span><strong id="total">0</strong></div>
+    <div class="metric"><span>Disponíveis</span><strong id="online" style="color:var(--green)">0</strong></div>
+    <div class="metric"><span>Suspeitos</span><strong id="suspect" style="color:var(--red)">0</strong></div>
+  </section>
+  <section class="section">
+    <div class="section-title"><h2>Estado dos nós</h2><span class="updated" id="updated">Aguardando dados…</span></div>
+    <div class="nodes" id="nodes"><div class="empty">Nenhum heartbeat recebido.</div></div>
+  </section>
+  <section class="section">
+    <div class="section-title"><h2>Histórico de transições</h2><span class="updated">eventos mais recentes</span></div>
+    <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Nó</th><th>Transição</th></tr></thead><tbody id="events"><tr><td colspan="3" class="empty">Nenhuma transição registrada.</td></tr></tbody></table></div>
+  </section>
+  <footer>DHM v0.1 · A ausência de heartbeat indica suspeita, não prova de falha.</footer>
+</main>
+<script>
+  const esc = value => String(value).replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+  const time = stamp => new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(stamp*1000));
+  async function refresh() {
+    try {
+      const [nodesResponse, eventsResponse] = await Promise.all([fetch('/nodes'),fetch('/events')]);
+      if (!nodesResponse.ok || !eventsResponse.ok) throw new Error('API indisponível');
+      const [nodes,events] = await Promise.all([nodesResponse.json(),eventsResponse.json()]);
+      document.querySelector('#error').style.display='none';
+      document.querySelector('#total').textContent=nodes.length;
+      document.querySelector('#online').textContent=nodes.filter(n=>n.status==='ONLINE').length;
+      document.querySelector('#suspect').textContent=nodes.filter(n=>n.status==='SUSPECT').length;
+      document.querySelector('#updated').textContent='Atualizado às '+new Date().toLocaleTimeString('pt-BR');
+      document.querySelector('#nodes').innerHTML=nodes.length ? nodes.map(n=>`<article class="node"><div class="node-top"><h3>${esc(n.node_id)}</h3><span class="badge ${n.status.toLowerCase()}">● ${esc(n.status)}</span></div><div class="age">Desde o último heartbeat<strong>${Number(n.age_seconds).toFixed(1)} s</strong></div></article>`).join('') : '<div class="empty">Nenhum heartbeat recebido.</div>';
+      document.querySelector('#events').innerHTML=events.length ? events.slice(0,30).map(e=>`<tr><td>${time(e.timestamp)}</td><td><code>${esc(e.node_id)}</code></td><td><span class="badge ${e.to_status.toLowerCase()}">${esc(e.from_status)} → ${esc(e.to_status)}</span></td></tr>`).join('') : '<tr><td colspan="3" class="empty">Nenhuma transição registrada.</td></tr>';
+    } catch (_) { document.querySelector('#error').style.display='block'; }
+  }
+  refresh(); setInterval(refresh,1000);
+</script>
+</body>
+</html>
